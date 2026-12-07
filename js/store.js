@@ -1,0 +1,225 @@
+// Хранилище: всё лежит в localStorage этого браузера. Резервная копия - экспорт в JSON-файл
+// и (если подключено) автосохранение в закрытый GitHub-репозиторий, см. sync.js.
+window.PO = window.PO || {};
+
+PO.store = (function () {
+  const KEY = 'prof-orient.v1';
+  const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+  const now = () => new Date().toISOString();
+
+  function empty() {
+    return { version: 1, profiles: [], activeProfileId: null, pin: null, kids: {} };
+  }
+
+  function emptyKid() {
+    return { waves: [], tasks: [], cards: {}, diary: [], drawings: [] };
+  }
+
+  let state = load();
+
+  function load() {
+    try {
+      const raw = localStorage.getItem(KEY);
+      if (!raw) return empty();
+      const s = JSON.parse(raw);
+      if (!s || s.version !== 1) return empty();
+      return s;
+    } catch (e) {
+      console.error('[PO] не удалось прочитать данные', e);
+      return empty();
+    }
+  }
+
+  function save() {
+    try {
+      localStorage.setItem(KEY, JSON.stringify(state));
+      if (PO.sync) PO.sync.schedule();
+      return true;
+    } catch (e) {
+      console.error('[PO] не удалось сохранить', e);
+      PO.toast && PO.toast('Не получилось сохранить: место в браузере закончилось. Сделайте резервную копию и удалите старые рисунки.');
+      return false;
+    }
+  }
+
+  // ---------- Профили ----------
+  function addProfile({ name, avatar, birthYear, grade }) {
+    const p = { id: uid(), name, avatar, birthYear: birthYear || null, grade: grade || null, createdAt: now() };
+    state.profiles.push(p);
+    state.kids[p.id] = emptyKid();
+    state.activeProfileId = p.id;
+    save();
+    return p;
+  }
+
+  function updateProfile(id, patch) {
+    const p = state.profiles.find((x) => x.id === id);
+    if (!p) return;
+    Object.assign(p, patch);
+    save();
+  }
+
+  function removeProfile(id) {
+    state.profiles = state.profiles.filter((p) => p.id !== id);
+    delete state.kids[id];
+    if (state.activeProfileId === id) state.activeProfileId = state.profiles[0] ? state.profiles[0].id : null;
+    save();
+  }
+
+  function setActive(id) { state.activeProfileId = id; save(); }
+  function active() { return state.profiles.find((p) => p.id === state.activeProfileId) || null; }
+  function kid(id) {
+    const pid = id || state.activeProfileId;
+    if (!pid) return null;
+    if (!state.kids[pid]) state.kids[pid] = emptyKid();
+    return state.kids[pid];
+  }
+
+  // ---------- Сезоны (замеры раз в полгода) ----------
+  function seasonLabel(date) {
+    const d = new Date(date);
+    const m = d.getMonth();
+    const half = m < 6 ? 'весна-лето' : 'осень-зима';
+    return `${d.getFullYear()}, ${half}`;
+  }
+
+  function newWave(at) {
+    const k = kid();
+    const startedAt = at || now();
+    const w = {
+      id: uid(), startedAt, label: seasonLabel(startedAt),
+      childSurvey: null, parentSurvey: null, ratings: {}, facts: {}, dream: null,
+    };
+    k.waves.push(w);
+    save();
+    return w;
+  }
+
+  function currentWave(create = true) {
+    const k = kid();
+    if (!k) return null;
+    if (!k.waves.length) return create ? newWave() : null;
+    return k.waves[k.waves.length - 1];
+  }
+
+  function wave(id) { return kid().waves.find((w) => w.id === id); }
+
+  function removeWave(id) {
+    const k = kid();
+    k.waves = k.waves.filter((w) => w.id !== id);
+    k.tasks = k.tasks.filter((t) => t.waveId !== id);
+    save();
+  }
+
+  function monthsSince(iso) {
+    return (Date.now() - new Date(iso).getTime()) / (1000 * 60 * 60 * 24 * 30.4);
+  }
+
+  // ---------- Записи ----------
+  function saveSurvey(who, answers) {
+    const w = currentWave();
+    w[who === 'child' ? 'childSurvey' : 'parentSurvey'] = { answers, completedAt: now() };
+    save();
+  }
+
+  function saveRatings(ratings) { currentWave().ratings = ratings; save(); }
+  function saveFacts(facts) { currentWave().facts = facts; save(); }
+  function saveDream(dream) { currentWave().dream = Object.assign({ at: now() }, dream); save(); }
+
+  function addTask(rec) {
+    const w = currentWave();
+    const t = Object.assign({ id: uid(), at: now(), waveId: w.id }, rec);
+    kid().tasks.push(t);
+    save();
+    return t;
+  }
+
+  function addDrawing(dataUrl, prompt) {
+    const d = { id: uid(), at: now(), prompt, dataUrl };
+    kid().drawings.push(d);
+    if (!save()) { kid().drawings.pop(); return null; }
+    return d;
+  }
+
+  function removeDrawing(id) {
+    const k = kid();
+    k.drawings = k.drawings.filter((d) => d.id !== id);
+    save();
+  }
+
+  function openCard(cardId) {
+    const c = kid().cards;
+    if (!c[cardId]) { c[cardId] = { openedAt: now(), quests: {} }; save(); return true; }
+    return false;
+  }
+
+  function doneQuest(cardId, kind, note) {
+    openCard(cardId);
+    const c = kid().cards[cardId];
+    c.quests[kind] = { at: now(), note: note || '' };
+    save();
+  }
+
+  function addDiary(text, roads) {
+    kid().diary.unshift({ id: uid(), at: now(), text, roads: roads || [] });
+    save();
+  }
+
+  function removeDiary(id) {
+    const k = kid();
+    k.diary = k.diary.filter((d) => d.id !== id);
+    save();
+  }
+
+  // ---------- Искры и звания ----------
+  function sparks(k) {
+    k = k || kid();
+    if (!k) return 0;
+    const S = PO.SPARKS;
+    let s = 0;
+    k.waves.forEach((w) => {
+      if (w.childSurvey) s += S.survey;
+      if (w.dream) s += S.dream;
+    });
+    s += k.tasks.length * S.task;
+    Object.values(k.cards).forEach((c) => { s += S.cardOpen + Object.keys(c.quests || {}).length * S.quest; });
+    return s;
+  }
+
+  function rank(s) {
+    let r = PO.RANKS[0];
+    PO.RANKS.forEach((x) => { if (s >= x.min) r = x; });
+    const next = PO.RANKS.find((x) => x.min > s) || null;
+    return { ...r, next };
+  }
+
+  // ---------- PIN родителя ----------
+  function setPin(pin) { state.pin = pin || null; save(); }
+  function checkPin(pin) { return !state.pin || state.pin === pin; }
+  function hasPin() { return !!state.pin; }
+
+  // ---------- Резервная копия ----------
+  function exportJSON() { return JSON.stringify(state, null, 2); }
+
+  function importJSON(text) {
+    const s = JSON.parse(text);
+    if (!s || s.version !== 1 || !Array.isArray(s.profiles) || typeof s.kids !== 'object') {
+      throw new Error('Это не резервная копия «Карты интересов»');
+    }
+    state = s;
+    save();
+  }
+
+  function resetAll() { state = empty(); save(); }
+
+  return {
+    get state() { return state; },
+    uid, now, save,
+    addProfile, updateProfile, removeProfile, setActive, active, kid,
+    newWave, currentWave, wave, removeWave, monthsSince, seasonLabel,
+    saveSurvey, saveRatings, saveFacts, saveDream, addTask, addDrawing, removeDrawing,
+    openCard, doneQuest, addDiary, removeDiary,
+    sparks, rank, setPin, checkPin, hasPin,
+    exportJSON, importJSON, resetAll,
+  };
+})();
