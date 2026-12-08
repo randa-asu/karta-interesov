@@ -3,6 +3,10 @@ window.PO = window.PO || {};
 
 PO.score = (function () {
   const THRESHOLD = 0.6; // источник «за» дорогу, если его значение не ниже 60%
+  // Интерес ребёнка к дороге должен быть выше его же среднего по всей анкете. Иначе ребёнок,
+  // который на всё отвечает «нравится», получил бы «Устойчиво» по всем дорогам сразу.
+  const MARGIN = 0.05;
+  const qNorm = (v) => (v + 1) / 3; // ответ -1..2 → 0..1
 
   // Сумма баллов по сфере: 5 вопросов, от -5 до 10.
   function sphereRaw(answers) {
@@ -30,10 +34,38 @@ PO.score = (function () {
     return v.length ? v.reduce((a, b) => a + b, 0) / v.length : null;
   };
 
+  // Интерес к дороге: взвешенное среднее по её вопросам (см. PO.ROADS[].questions).
   function roadFromSurvey(survey, road) {
-    if (!survey) return null;
-    const sn = sphereNorm(survey.answers);
-    return avg(road.spheres.map((s) => sn[s]));
+    if (!survey || !survey.answers) return null;
+    let sum = 0, wsum = 0;
+    Object.entries(road.questions).forEach(([n, w]) => {
+      const v = survey.answers[n];
+      if (typeof v === 'number') { sum += qNorm(v) * w; wsum += w; }
+    });
+    return wsum ? sum / wsum : null;
+  }
+
+  // Среднее ребёнка по всей анкете - его личная «планка».
+  function personalMean(survey) {
+    if (!survey || !survey.answers) return null;
+    return avg(Object.values(survey.answers).map(qNorm));
+  }
+
+  // Качество анкеты: всё одним ответом, слишком быстро, много непонятных вопросов.
+  function surveyQuality(survey) {
+    if (!survey || !survey.answers) return null;
+    const vals = Object.values(survey.answers);
+    const counts = {};
+    vals.forEach((v) => { counts[v] = (counts[v] || 0) + 1; });
+    const sameShare = vals.length ? Math.max(...Object.values(counts)) / vals.length : 0;
+    const dontKnow = vals.length ? (counts[0] || 0) / vals.length : 0;
+    const m = survey.meta || {};
+    const flags = [];
+    if (sameShare >= 0.75) flags.push(`${Math.round(sameShare * 100)}% ответов одинаковые - похоже, отвечал(а) не задумываясь или устал(а)`);
+    if (dontKnow >= 0.4) flags.push(`«Не знаю» в ${Math.round(dontKnow * 100)}% вопросов - многое ребёнок ещё не пробовал, картина неполная`);
+    if (m.medianMs && m.medianMs < 1500) flags.push(`в среднем ${(m.medianMs / 1000).toFixed(1)} с на вопрос - слишком быстро, чтобы прочитать`);
+    if (m.unclear && m.unclear.length >= 3) flags.push(`непонятных вопросов: ${m.unclear.length} (№ ${m.unclear.join(', ')})`);
+    return { sameShare, dontKnow, medianMs: m.medianMs || null, unclear: m.unclear || [], changed: m.changed || 0, flags, ok: !flags.length };
   }
 
   // Испытания: как часто ребёнок выбирает этот тип, когда его предлагают, и как ему понравилось.
@@ -62,18 +94,23 @@ PO.score = (function () {
     const observation = avg([roadFromSurvey(wave.parentSurvey, road), rating(wave, road.id, 'like')]);
     const facts = rating(wave, road.id, 'can');
     const combined = avg([interest, observation, facts]);
-    const convergent = [interest, observation, facts].every((x) => x !== null && x >= THRESHOLD);
-    return { interest, childSurvey: child, taskPref: tp, observation, facts, combined, convergent };
+    const pm = personalMean(wave.childSurvey);
+    const standsOut = child === null || pm === null || child - pm >= MARGIN;
+    const convergent = standsOut && [interest, observation, facts].every((x) => x !== null && x >= THRESHOLD);
+    return { interest, childSurvey: child, personalMean: pm, standsOut, taskPref: tp, observation, facts, combined, convergent };
   }
 
   function waveSummary(wave, tasks) {
     const roads = {};
     PO.ROADS.forEach((r) => { roads[r.id] = sources(wave, tasks, r); });
+    const ranked = PO.ROADS.map((r) => r.id).filter((id) => roads[id].combined !== null)
+      .sort((a, b) => roads[b].combined - roads[a].combined);
     let leader = null;
-    PO.ROADS.forEach((r) => {
-      const c = roads[r.id].combined;
-      if (c !== null && (!leader || c > roads[leader].combined)) leader = r.id;
-    });
+    if (ranked.length) {
+      const top = roads[ranked[0]];
+      const second = ranked[1] ? roads[ranked[1]].combined : -1;
+      if (top.combined - second >= 0.05 && top.standsOut) leader = ranked[0];
+    }
     return { roads, leader };
   }
 
@@ -142,5 +179,5 @@ PO.score = (function () {
     return out;
   }
 
-  return { THRESHOLD, sphereRaw, sphereNorm, norm, sources, waveSummary, signal, trend, divergence, recommend, taskPref };
+  return { THRESHOLD, MARGIN, sphereRaw, sphereNorm, norm, sources, waveSummary, signal, trend, divergence, recommend, taskPref, roadFromSurvey, personalMean, surveyQuality };
 })();

@@ -35,18 +35,6 @@
     m.querySelector('[data-yes]').onclick = () => { m.remove(); onYes(); };
   }
 
-  function speak(text) {
-    PO.log('speak', { text: text.slice(0, 60) });
-    if (!('speechSynthesis' in window)) return PO.toast('Озвучка в этом браузере недоступна');
-    speechSynthesis.cancel();
-    const u = new SpeechSynthesisUtterance(text);
-    u.lang = 'ru-RU';
-    const v = speechSynthesis.getVoices().find((x) => x.lang && x.lang.startsWith('ru'));
-    if (v) u.voice = v;
-    u.rate = 0.95;
-    speechSynthesis.speak(u);
-  }
-
   function celebrate() {
     const box = document.createElement('div');
     box.className = 'confetti';
@@ -209,6 +197,14 @@
     </header>`;
   }
 
+  // Текст под пол активного ребёнка: «сам(а)» → «сама» / «сам». Если пол не указан - как есть.
+  function gtext(html) {
+    const p = S.active();
+    if (!p || !p.gender) return html;
+    return html.replace(/\(а\)/g, p.gender === 'f' ? 'а' : '');
+  }
+  const GENDERS = [['f', 'Девочка'], ['m', 'Мальчик']];
+
   const views = {};
 
   views.onboarding = {
@@ -221,6 +217,8 @@
           <label>Имя<input name="name" required maxlength="30" placeholder="Например, Алиса"></label>
           <div class="label">Выбери аватар</div>
           <div class="avatars">${AVATARS.map((a, i) => `<label class="av"><input type="radio" name="avatar" value="${a}" ${i === 0 ? 'checked' : ''}><span>${a}</span></label>`).join('')}</div>
+          <div class="label">Кто ты?</div>
+          <div class="chips">${GENDERS.map(([v, l]) => `<label class="chipbox"><input type="radio" name="gender" value="${v}" required><span>${l}</span></label>`).join('')}</div>
           <div class="row gap">
             <label>Класс<select name="grade">${[1, 2, 3, 4, 5, 6].map((g) => `<option ${g === 3 ? 'selected' : ''}>${g}</option>`).join('')}</select></label>
             <label>Год рождения<input name="birthYear" type="number" min="2010" max="2022" placeholder="2017"></label>
@@ -233,7 +231,7 @@
       $('#f').onsubmit = (e) => {
         e.preventDefault();
         const f = new FormData(e.target);
-        S.addProfile({ name: f.get('name').trim(), avatar: f.get('avatar'), grade: +f.get('grade'), birthYear: +f.get('birthYear') || null });
+        S.addProfile({ name: f.get('name').trim(), avatar: f.get('avatar'), gender: f.get('gender'), grade: +f.get('grade'), birthYear: +f.get('birthYear') || null });
         S.currentWave();
         go('#/');
       };
@@ -259,6 +257,8 @@
       const bracelets = k.waves.filter((x) => x.childSurvey).length;
       const tile = (href, emoji, title, sub, extra = '') => `<a class="tile ${extra}" href="${href}"><span class="t-emoji">${emoji}</span><b>${title}</b><small>${sub}</small></a>`;
       return `<div class="screen">${childHeader(p)}
+        ${p.gender ? '' : `<div class="panel soft center"><b>Кто ты?</b> <span class="muted small">Чтобы правильно к тебе обращаться</span>
+          <div class="chips center">${GENDERS.map(([v, l]) => `<button class="chipbox btn-gender" data-gender="${v}"><span>${l}</span></button>`).join('')}</div></div>`}
         <p class="season">Сезон «${esc(w.label)}»</p>
         <div class="tiles">
           ${tile('#/survey', '🧭', 'Анкета-путешествие', w.childSurvey ? 'Пройдена в этом сезоне ✓' : '35 вопросов о том, что тебе нравится', w.childSurvey ? 'done' : 'hot')}
@@ -272,16 +272,24 @@
     },
   };
 
+  views.home.mount = () => {
+    $$('[data-gender]').forEach((b) => b.onclick = () => { S.updateProfile(S.active().id, { gender: b.dataset.gender }); PO.log('gender_set', { gender: b.dataset.gender }); render(); });
+  };
+
   // ---------- Анкета ребёнка ----------
   let survey = null;
   views.survey = {
     enter: () => {
-      survey = { i: 0, answers: {}, startedAt: Date.now() };
-      if (!S.currentWave().childSurvey) PO.log('survey_start');
+      const w = S.currentWave();
+      const d = w.childDraft;
+      survey = d && !w.childSurvey
+        ? { i: d.i, answers: d.answers, times: d.times || {}, unclear: d.unclear || [], changed: d.changed || 0, startedAt: Date.now() - (d.ms || 0), resumed: true }
+        : { i: 0, answers: {}, times: {}, unclear: [], changed: 0, startedAt: Date.now() };
+      if (!w.childSurvey) PO.log(survey.resumed ? 'survey_resume' : 'survey_start', survey.resumed ? { atQ: PO.QUESTIONS[survey.i].n } : {});
     },
     leave: () => {
       if (survey && !survey.done && Object.keys(survey.answers).length) {
-        PO.log('survey_abandon', { atQ: PO.QUESTIONS[survey.i].n, answered: Object.keys(survey.answers).length, answers: survey.answers, ms: Date.now() - survey.startedAt });
+        PO.log('survey_abandon', { atQ: PO.QUESTIONS[survey.i].n, answered: Object.keys(survey.answers).length, ms: Date.now() - survey.startedAt });
       }
     },
     html: () => {
@@ -307,12 +315,11 @@
       const cur = survey.answers[q.n];
       return `<div class="screen narrow">${childHeader(p, true)}
         <div class="progress"><i style="width:${(survey.i / PO.QUESTIONS.length) * 100}%"></i></div>
-        <p class="muted center small">Вопрос ${survey.i + 1} из ${PO.QUESTIONS.length}</p>
+        <p class="muted center small">Вопрос ${survey.i + 1} из ${PO.QUESTIONS.length}${survey.resumed && survey.i > 0 && !Object.keys(survey.times).some((n) => +n > PO.QUESTIONS[survey.i].n) ? ' · продолжаем, где остановились' : ''}</p>
         <div class="panel question">
           <div class="q-emoji">${q.emoji}</div>
           <p class="q-lead">Тебе нравится…</p>
           <h2 class="q-text">${esc(q.text)}?</h2>
-          <button class="speak" data-speak>🔊 Прочитать вслух</button>
         </div>
         <div class="answers">${PO.ANSWERS.map((a) => `<button class="answer ${cur === a.v ? 'on' : ''}" data-v="${a.v}"><span>${a.emoji}</span>${a.label}</button>`).join('')}</div>
         <div class="row between">${survey.i > 0 ? '<button class="btn ghost" data-prev>← Назад</button>' : '<span></span>'}<span class="muted small">Здесь нет правильных ответов</span></div>
@@ -323,13 +330,12 @@
       if (survey.done || !$('.answer')) return;
       const q = PO.QUESTIONS[survey.i];
       const shownAt = Date.now();
-      const sp = $('[data-speak]');
-      if (sp) sp.onclick = () => speak('Тебе нравится ' + q.text + '?');
       const prev = $('[data-prev]');
       if (prev) prev.onclick = () => { PO.log('survey_back', { fromQ: q.n }); survey.i--; render(); };
       const unclear = $('[data-unclear]');
       if (unclear) unclear.onclick = () => {
         PO.log('q_unclear', { q: q.n, sphere: q.sphere });
+        if (!survey.unclear.includes(q.n)) survey.unclear.push(q.n);
         unclear.disabled = true;
         PO.toast('Спасибо! Запомнили, что вопрос непонятный. Выбери ответ, который ближе, или «Не знаю».');
       };
@@ -340,11 +346,20 @@
         const prevV = survey.answers[q.n];
         survey.answers[q.n] = +b.dataset.v;
         PO.log('answer', { q: q.n, sphere: q.sphere, v: +b.dataset.v, ms: Date.now() - shownAt, ...(prevV !== undefined ? { changedFrom: prevV } : {}) });
+        survey.times[q.n] = Date.now() - shownAt;
+        if (prevV !== undefined && prevV !== +b.dataset.v) survey.changed++;
         b.classList.add('on');
         setTimeout(() => {
-          if (survey.i < PO.QUESTIONS.length - 1) { survey.i++; render(); }
-          else {
-            S.saveSurvey('child', survey.answers);
+          if (survey.i < PO.QUESTIONS.length - 1) {
+            survey.i++;
+            S.saveDraft({ i: survey.i, answers: survey.answers, times: survey.times, unclear: survey.unclear, changed: survey.changed, ms: Date.now() - survey.startedAt });
+            render();
+          } else {
+            const ts = Object.values(survey.times).sort((a, b) => a - b);
+            S.saveSurvey('child', survey.answers, {
+              ms: Date.now() - survey.startedAt, medianMs: ts[Math.floor(ts.length / 2)] || null,
+              unclear: survey.unclear, changed: survey.changed,
+            });
             PO.log('survey_done', { ms: Date.now() - survey.startedAt });
             survey.done = true; celebrate(); render();
           }
@@ -396,7 +411,7 @@
       if (quest.phase === 'task') {
         let body = '';
         if (t.options) {
-          body = `<div class="options">${t.options.map((o, i) => `<button class="option" data-i="${i}">${esc(o)}</button>`).join('')}</div>`;
+          body = `<div class="options">${quest.order.map((i) => `<button class="option" data-i="${i}">${esc(t.options[i])}</button>`).join('')}</div>`;
         } else if (t.draw) {
           body = `<div id="canvas-box"></div><p class="center"><button class="link" data-paper>Нарисую на бумаге</button></p>`;
         } else {
@@ -404,7 +419,7 @@
         }
         return `<div class="screen ${t.draw ? '' : 'narrow'}">${head}${roundInfo}
           <div class="panel task" style="--c:${T.color}"><span class="chip" style="background:${T.color}">${T.emoji} ${T.name}</span>
-          <h2>${esc(t.q)}</h2><button class="speak" data-speak>🔊</button></div>${body}
+          <h2>${esc(t.q)}</h2></div>${body}
           <p class="center"><button class="link unclear" data-unclear>🤔 Непонятное задание</button></p></div>`;
       }
       if (quest.phase === 'paper') {
@@ -416,7 +431,7 @@
         const ok = quest.correct;
         return `<div class="screen narrow">${head}${roundInfo}<div class="panel center feedback ${ok ? 'ok' : 'nope'}">
           <div class="big-emoji">${ok ? '🎯' : '💡'}</div>
-          <h2>${ok ? 'Верно!' : `Ответ: ${esc(t.options[t.a])}`}</h2>
+          <h2>${ok ? 'Верно!' : `Почти! Правильный ответ: ${esc(t.options[t.a])}`}</h2>
           ${t.why ? `<p>${esc(t.why)}</p>` : ''}
           <button class="btn primary" data-next>Дальше →</button></div></div>`;
       }
@@ -442,6 +457,7 @@
         quest.task = pickTask(quest.type);
         quest.used.push(quest.task.id);
         quest.correct = null; quest.drawingId = null; quest.choice = null;
+        quest.order = quest.task.options ? shuffle(quest.task.options.map((_, i) => i)) : null;
         quest.phase = 'task';
         quest.taskAt = Date.now();
         PO.log('door', { door: quest.type, offered: quest.offered, taskId: quest.task.id, ms: Date.now() - quest.doorsAt });
@@ -453,10 +469,6 @@
         unclear.disabled = true;
         PO.toast('Спасибо! Запомнили. Попробуй ответить, как думаешь.');
       };
-      if (quest.task) {
-        const sp = $('[data-speak]');
-        if (sp) sp.onclick = () => speak(quest.task.q);
-      }
       $$('.option').forEach((b) => b.onclick = () => {
         quest.choice = +b.dataset.i;
         quest.correct = quest.choice === quest.task.a;
@@ -547,7 +559,7 @@
         <article class="panel big-card" style="--c:${sp.color}">
           <span class="chip" style="background:${sp.color}">${sp.emoji} ${sp.name}</span>
           <div class="p-emoji xl">${c.emoji}</div><h1>${esc(c.title)}</h1>
-          <p class="lead">${esc(c.text)}</p><button class="speak" data-speak>🔊 Прочитать</button>
+          <p class="lead">${esc(c.text)}</p>
         </article>
         <h3>Задания (+${PO.SPARKS.quest} ✨ за каждое)</h3>
         ${questBlock('talk', '🗣️', 'Кого мы знаем с такой работой?', `Найди взрослого с такой или похожей работой («${c.title}») и спроси: что самое интересное в работе? А что самое трудное?`, 'Я поговорил(а)!')}
@@ -557,8 +569,6 @@
     mount: (id) => {
       const c = card(id);
       if (!c) return;
-      const sp = $('[data-speak]');
-      if (sp) sp.onclick = () => speak(c.title + '. ' + c.text);
       $$('[data-quest]').forEach((b) => b.onclick = () => {
         const kind = b.dataset.quest;
         const note = ($(`[data-note="${kind}"]`) || {}).value || '';
@@ -702,6 +712,14 @@
       return `${parentNav('')}<div class="screen">
         <div class="row between wrap"><h1>Три дороги</h1><span class="muted">Сезон «${esc(w.label)}» · начат ${fmtDate(w.startedAt)}</span></div>
         ${months >= 5.5 ? `<div class="banner">Прошло ${Math.floor(months)} мес. - пора начать новый сезон. <button class="btn primary small" data-newwave>Начать новый сезон</button></div>` : ''}
+        ${(() => {
+          const q = SC.surveyQuality(w.childSurvey);
+          if (!q) return '';
+          const parts = [q.ok && q.medianMs ? `В среднем ${(q.medianMs / 1000).toFixed(1)} с на вопрос` : '', q.changed ? `менял(а) ответ: ${q.changed}` : '', q.unclear.length && (q.ok || q.unclear.length < 3) ? `непонятные вопросы: № ${q.unclear.join(', ')}` : ''].filter(Boolean);
+          const info = parts.length ? `<p class="muted small">${parts.join(' · ')}</p>` : '';
+          return q.ok ? `<section class="panel soft"><h3>Анкета ребёнка: всё в порядке</h3>${info}</section>`
+            : `<div class="banner warn"><b>Анкету ребёнка стоит перепроверить</b><ul>${q.flags.map((f) => `<li>${esc(f)}</li>`).join('')}</ul>${info}<p class="small">Можно поговорить по непонятным вопросам и дать пройти анкету ещё раз.</p><button class="btn ghost small" data-resurvey>Пройти анкету заново</button></div>`;
+        })()}
         <section class="panel"><h3>Что сделать в этом сезоне</h3><ul class="todo">${todo.map(([ok, t, href, note]) => `<li class="${ok ? 'ok' : ''}"><span>${ok ? '✅' : '⬜'}</span><a href="${href}">${t}</a>${note && !ok ? ` <small class="muted">${note}</small>` : ''}</li>`).join('')}</ul></section>
         <div class="roads">${PO.ROADS.map((r) => {
           const s = sum.roads[r.id];
@@ -710,7 +728,7 @@
           return `<section class="panel road ${r.spare ? 'spare' : ''}" style="--c:${r.color}">
             <div class="row between"><h3>${r.emoji} ${r.name}${r.spare ? ' <small class="muted">запасная</small>' : ''}</h3><span class="sig sig-${sig.level}">${sig.label}</span></div>
             <p class="muted small">${r.hint}</p>
-            ${bar('Интерес ребёнка', s.interest, r.color, s.taskPref != null ? `анкета ${pct(s.childSurvey)}, испытания ${pct(s.taskPref)}` : '')}
+            ${bar('Интерес ребёнка', s.interest, r.color, [s.taskPref != null ? `анкета ${pct(s.childSurvey)}, испытания ${pct(s.taskPref)}` : '', !s.standsOut ? `не выше среднего по анкете (${pct(s.personalMean)})` : ''].filter(Boolean).join(' · '))}
             ${bar('Видят родители', s.observation, r.color)}
             ${bar('Получается', s.facts, r.color)}
             <div class="row between"><span class="muted small">По сезонам</span>${sparkline(tr, r.color)}</div>
@@ -725,12 +743,14 @@
         ${trendChart(k)}
         <section class="panel"><h3>Мечты по сезонам</h3>${dreams.length ? dreams.map((x) => `<p><b>${esc(x.dream.job)}</b> <span class="muted small">- ${esc(x.label)}${x.dream.sources && x.dream.sources.length ? ' · откуда знает: ' + esc(x.dream.sources.join(', ')) : ''}${x.dream.knowSomeone === false ? ' · лично таких людей не знает' : ''}</span></p>`).join('') : '<p class="muted">Пока нет.</p>'}</section>
         <section class="panel soft"><h3>Как читать</h3>
-          <p class="small">Каждая дорога складывается из трёх источников: <b>интерес</b> (анкета ребёнка 70% + выбор и оценка испытаний 30%), <b>что видите вы</b> (ваша анкета + оценка «нравится»), <b>получается</b> (ваша оценка с опорой на факты). Метка «Намечается» - два сезона подряд все три источника выше 60%, «Устойчиво» - три и больше. Сервис показывает картину, решаете вы. Ребёнку цифры не показываются.</p></section>
+          <p class="small">Каждая дорога складывается из трёх источников: <b>интерес</b> (анкета ребёнка 70% + выбор и оценка испытаний 30%), <b>что видите вы</b> (ваша анкета + оценка «нравится»), <b>получается</b> (ваша оценка с опорой на факты). Метка «Намечается» - два сезона подряд все три источника выше 60%, «Устойчиво» - три и больше. Интерес ещё должен быть выше среднего ребёнка по всей анкете: если ребёнку «нравится всё», ни одна дорога не выделяется. Сервис показывает картину, решаете вы. Ребёнку цифры не показываются.</p></section>
         ${months < 5.5 ? `<p class="center small"><button class="link" data-newwave>Начать новый сезон досрочно</button></p>` : ''}
       </div>`;
     },
     mount: () => {
       mountParentNav();
+      const rs = $('[data-resurvey]');
+      if (rs) rs.onclick = () => ask('Убрать анкету ребёнка этого сезона, чтобы пройти её заново? Ответы останутся в журнале.', 'Убрать', () => { S.resetChildSurvey(); PO.log('survey_reset_by_parent'); PO.toast('Анкету можно пройти заново'); render(); });
       $$('[data-newwave]').forEach((b) => b.onclick = () => ask('Начать новый сезон? Текущий сохранится в истории.', 'Начать', () => { S.newWave(); PO.toast('Новый сезон начат'); render(); }));
     },
   };
@@ -940,6 +960,7 @@
         ${st.profiles.length ? `<section class="panel"><h3>Дети</h3>${st.profiles.map((p) => `<form class="prof-row" data-id="${p.id}">
           <span class="avatar sm">${esc(p.avatar)}</span><input name="name" value="${esc(p.name)}" maxlength="30">
           <select name="grade">${[1, 2, 3, 4, 5, 6, 7].map((g) => `<option ${g === p.grade ? 'selected' : ''}>${g}</option>`).join('')}</select>
+          <select name="gender"><option value="">пол?</option>${GENDERS.map(([v, l]) => `<option value="${v}" ${p.gender === v ? 'selected' : ''}>${l}</option>`).join('')}</select>
           <button class="btn ghost small">Сохранить</button><button type="button" class="link danger" data-delp="${p.id}">удалить</button></form>`).join('')}
           <form id="add" class="row gap wrap"><input name="name" required placeholder="Имя ещё одного ребёнка" maxlength="30"><select name="avatar">${AVATARS.map((a) => `<option>${a}</option>`).join('')}</select><button class="btn primary small">Добавить</button></form></section>` : ''}
         <section class="panel"><h3>PIN для родительского раздела</h3>
@@ -961,7 +982,7 @@
       $$('.prof-row').forEach((f) => f.onsubmit = (e) => {
         e.preventDefault();
         const fd = new FormData(f);
-        S.updateProfile(f.dataset.id, { name: fd.get('name').trim(), grade: +fd.get('grade') });
+        S.updateProfile(f.dataset.id, { name: fd.get('name').trim(), grade: +fd.get('grade'), gender: fd.get('gender') || null });
         PO.toast('Сохранено');
       });
       $$('[data-delp]').forEach((b) => b.onclick = () => ask('Удалить профиль ребёнка со всей историей? Это нельзя отменить.', 'Удалить', () => { S.removeProfile(b.dataset.delp); render(); }));
@@ -1071,14 +1092,13 @@
     lastRoute = routeKey;
     lastView = view;
     document.body.classList.toggle('parent-mode', parts[0] === 'parent');
-    root.innerHTML = view.html(arg);
+    root.innerHTML = gtext(view.html(arg));
     if (view.mount) view.mount(arg);
     if (changed) window.scrollTo(0, 0);
   }
 
   window.addEventListener('hashchange', render);
   PO.sync.onChange(() => { const b = document.querySelector('.sync-badge'); if (b) b.outerHTML = syncBadge(); });
-  if ('speechSynthesis' in window) speechSynthesis.getVoices();
   PO.log('session_start', { screen: `${screen.width}x${screen.height}`, viewport: `${innerWidth}x${innerHeight}`, ua: navigator.userAgent, standalone: matchMedia('(display-mode: standalone)').matches || navigator.standalone === true });
   render();
   PO.sync.schedule(1500);

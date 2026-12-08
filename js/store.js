@@ -7,8 +7,12 @@ PO.store = (function () {
   const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
   const now = () => new Date().toISOString();
 
+  // Разовый сброс: всё, что заполнено до этой метки, было пробным. Профили (имя, аватар) остаются,
+  // ответы, испытания, карточки, рисунки и журнал очищаются один раз на каждом устройстве.
+  const EPOCH = '2026-12-08-test-reset';
+
   function empty() {
-    return { version: 1, profiles: [], activeProfileId: null, pin: null, kids: {} };
+    return { version: 1, epoch: EPOCH, profiles: [], activeProfileId: null, pin: null, kids: {} };
   }
 
   function emptyKid() {
@@ -23,6 +27,15 @@ PO.store = (function () {
       if (!raw) return empty();
       const s = JSON.parse(raw);
       if (!s || s.version !== 1) return empty();
+      if (s.epoch !== EPOCH) {
+        s.profiles = s.profiles.filter((p) => p.name !== 'Демо');
+        s.kids = {};
+        s.profiles.forEach((p) => { s.kids[p.id] = emptyKid(); });
+        s.activeProfileId = s.profiles[0] ? s.profiles[0].id : null;
+        s.epoch = EPOCH;
+        localStorage.setItem(KEY, JSON.stringify(s));
+        localStorage.removeItem('prof-orient.log.v1');
+      }
       return s;
     } catch (e) {
       console.error('[PO] не удалось прочитать данные', e);
@@ -43,8 +56,8 @@ PO.store = (function () {
   }
 
   // ---------- Профили ----------
-  function addProfile({ name, avatar, birthYear, grade }) {
-    const p = { id: uid(), name, avatar, birthYear: birthYear || null, grade: grade || null, createdAt: now() };
+  function addProfile({ name, avatar, birthYear, grade, gender }) {
+    const p = { id: uid(), name, avatar, birthYear: birthYear || null, grade: grade || null, gender: gender || null, createdAt: now() };
     state.profiles.push(p);
     state.kids[p.id] = emptyKid();
     state.activeProfileId = p.id;
@@ -76,11 +89,15 @@ PO.store = (function () {
   }
 
   // ---------- Сезоны (замеры раз в полгода) ----------
+  // Полугодия по учебному году: сентябрь-февраль - «осень-зима», март-август - «весна-лето».
+  // Январь 2027 - это «2026/27, осень-зима», а не «2027, весна-лето».
   function seasonLabel(date) {
     const d = new Date(date);
     const m = d.getMonth();
-    const half = m < 6 ? 'весна-лето' : 'осень-зима';
-    return `${d.getFullYear()}, ${half}`;
+    const y = d.getFullYear();
+    if (m >= 2 && m <= 7) return `${y}, весна-лето`;
+    const start = m >= 8 ? y : y - 1;
+    return `${start}/${String(start + 1).slice(2)}, осень-зима`;
   }
 
   function newWave(at) {
@@ -116,11 +133,17 @@ PO.store = (function () {
   }
 
   // ---------- Записи ----------
-  function saveSurvey(who, answers) {
+  function saveSurvey(who, answers, meta) {
     const w = currentWave();
-    w[who === 'child' ? 'childSurvey' : 'parentSurvey'] = { answers, completedAt: now() };
+    w[who === 'child' ? 'childSurvey' : 'parentSurvey'] = Object.assign({ answers, completedAt: now() }, meta ? { meta } : {});
+    if (who === 'child') delete w.childDraft;
     save();
   }
+
+  function resetChildSurvey() { const w = currentWave(); w.childSurvey = null; w.childDraft = null; save(); }
+
+  // Черновик анкеты ребёнка: если бросил(а) на середине, продолжит с того же места.
+  function saveDraft(draft) { currentWave().childDraft = draft; save(); }
 
   function saveRatings(ratings) { currentWave().ratings = ratings; save(); }
   function saveFacts(facts) { currentWave().facts = facts; save(); }
@@ -206,6 +229,7 @@ PO.store = (function () {
     if (!s || s.version !== 1 || !Array.isArray(s.profiles) || typeof s.kids !== 'object') {
       throw new Error('Это не резервная копия «Карты интересов»');
     }
+    s.epoch = EPOCH;
     state = s;
     save();
   }
@@ -217,7 +241,7 @@ PO.store = (function () {
     uid, now, save,
     addProfile, updateProfile, removeProfile, setActive, active, kid,
     newWave, currentWave, wave, removeWave, monthsSince, seasonLabel,
-    saveSurvey, saveRatings, saveFacts, saveDream, addTask, addDrawing, removeDrawing,
+    saveSurvey, saveDraft, resetChildSurvey, saveRatings, saveFacts, saveDream, addTask, addDrawing, removeDrawing,
     openCard, doneQuest, addDiary, removeDiary,
     sparks, rank, setPin, checkPin, hasPin,
     exportJSON, importJSON, resetAll,

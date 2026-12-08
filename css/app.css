@@ -294,3 +294,9 @@ th { color: var(--muted); font-weight: 600; }
 .stack label { display: flex; flex-direction: column; gap: 4px; }
 .link.unclear { color: var(--muted); font-size: .85rem; text-decoration: none; }
 .link.unclear:disabled { opacity: .5; cursor: default; }
+.banner.warn { background: #fff3df; border: 2px solid #f0c27a; display: block; }
+.banner.warn ul { margin: 6px 0 8px 18px; padding: 0; }
+.btn-gender { border: 0; background: none; padding: 0; cursor: pointer; font: inherit; }
+.btn-gender span { display: inline-block; }
+.chips.center { justify-content: center; margin-top: 8px; }
+.btn-gender span { background: #fff; border: 2px solid var(--line); }
