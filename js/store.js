@@ -140,6 +140,18 @@ PO.store = (function () {
     save();
   }
 
+  // План экспедиции сезона: 2 блока по 4 типа, в каждом блоке случайный порядок.
+  function expedition() {
+    const w = currentWave();
+    if (!w.expedition) {
+      const types = Object.keys(PO.TASK_TYPES);
+      const mix = () => types.map((t) => [Math.random(), t]).sort((a, b) => a[0] - b[0]).map((x) => x[1]);
+      w.expedition = { plan: [...mix(), ...mix()] };
+      save();
+    }
+    return w.expedition;
+  }
+
   function resetChildSurvey() { const w = currentWave(); w.childSurvey = null; w.childDraft = null; save(); }
 
   // Черновик анкеты ребёнка: если бросил(а) на середине, продолжит с того же места.
@@ -241,7 +253,7 @@ PO.store = (function () {
     uid, now, save,
     addProfile, updateProfile, removeProfile, setActive, active, kid,
     newWave, currentWave, wave, removeWave, monthsSince, seasonLabel,
-    saveSurvey, saveDraft, resetChildSurvey, saveRatings, saveFacts, saveDream, addTask, addDrawing, removeDrawing,
+    saveSurvey, saveDraft, resetChildSurvey, expedition, saveRatings, saveFacts, saveDream, addTask, addDrawing, removeDrawing,
     openCard, doneQuest, addDiary, removeDiary,
     sparks, rank, setPin, checkPin, hasPin,
     exportJSON, importJSON, resetAll,

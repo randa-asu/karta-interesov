@@ -262,7 +262,9 @@
         <p class="season">Сезон «${esc(w.label)}»</p>
         <div class="tiles">
           ${tile('#/survey', '🧭', 'Анкета-путешествие', w.childSurvey ? 'Пройдена в этом сезоне ✓' : '35 вопросов о том, что тебе нравится', w.childSurvey ? 'done' : 'hot')}
-          ${tile('#/tasks', '🚪', 'Испытания', waveTasks ? `Пройдено в сезоне: ${waveTasks}` : 'Выбирай двери и решай задания')}
+          ${(() => { const plan = S.expedition().plan; const n = k.tasks.filter((t) => t.waveId === w.id && t.mode === 'expedition').length; return n >= plan.length
+            ? tile('#/tasks', '🚪', 'Испытания', `Экспедиция пройдена ✓ · свободные двери${waveTasks > n ? ` (${waveTasks - n})` : ''}`, 'done')
+            : tile('#/tasks', '🗺️', 'Экспедиция сезона', n ? `Пройдено ${n} из ${plan.length} - продолжим?` : `${plan.length} заданий: загадки, слова, рисование, природа`, w.childSurvey ? 'hot' : ''); })()}
           ${tile('#/album', '🃏', 'Альбом профессий', `Открыто ${opened} из ${PO.CARDS.length} · ⭐ ${stars}`)}
           ${tile('#/dream', '💫', 'Кем я хочу быть', w.dream ? `Сейчас: ${esc(w.dream.job)}` : 'Расскажи о своей мечте')}
           ${tile('#/bracelets', '📿', 'Мои браслеты', bracelets ? `Собрано: ${bracelets}` : 'Появится после анкеты')}
@@ -388,7 +390,10 @@
     },
   };
 
-  // ---------- Испытания (двери) ----------
+  // ---------- Испытания: экспедиция сезона + свободные двери ----------
+  // Экспедиция: 8 заданий, по 2 каждого типа - одинаково для всех сфер, чтобы было с чем сравнивать.
+  // Свободные двери: ребёнок выбирает сам - это мера интереса (что выбирает, когда можно любое).
+  // «Понравилось?» спрашиваем ДО показа правильного ответа, чтобы оценка не зависела от успеха.
   let quest = null;
   const ROUNDS = 6;
   function pickTask(type) {
@@ -400,26 +405,70 @@
     return list[Math.floor(Math.random() * list.length)];
   }
   function newDoors() { return shuffle(Object.keys(PO.TASK_TYPES)).slice(0, 3); }
+  function expTasks() { const w = S.currentWave(); return S.kid().tasks.filter((t) => t.waveId === w.id && t.mode === 'expedition'); }
+  function expState() { const plan = S.expedition().plan; const n = expTasks().length; return { plan, n, total: plan.length, done: n >= plan.length }; }
+
+  function startTask(type) {
+    quest.type = type;
+    quest.task = pickTask(type);
+    quest.used.push(quest.task.id);
+    quest.correct = null; quest.drawingId = null; quest.choice = null;
+    quest.order = quest.task.options ? shuffle(quest.task.options.map((_, i) => i)) : null;
+    quest.phase = 'task';
+    quest.taskAt = Date.now();
+  }
+  function startExpStep() {
+    const e = expState();
+    if (e.done) { quest.phase = 'expdone'; return; }
+    startTask(e.plan[e.n]);
+    PO.log('exp_task', { step: e.n + 1, type: quest.type, taskId: quest.task.id });
+  }
+  function advance() {
+    quest.task = null;
+    if (quest.mode === 'exp') {
+      if (expState().done) { quest.phase = 'expdone'; PO.log('expedition_done', { ms: Date.now() - quest.startedAt }); celebrate(); }
+      else startExpStep();
+      return;
+    }
+    quest.round++;
+    if (quest.round >= ROUNDS) { quest.phase = 'done'; PO.log('tasks_done', { ms: Date.now() - quest.startedAt }); celebrate(); }
+    else { quest.phase = 'doors'; quest.offered = newDoors(); }
+  }
 
   views.tasks = {
     enter: () => {
-      quest = { round: 0, phase: 'doors', offered: newDoors(), used: [], earned: 0, startedAt: Date.now() };
-      PO.log('tasks_start');
+      const e = expState();
+      quest = { mode: e.done ? 'free' : 'exp', round: 0, phase: 'doors', offered: newDoors(), used: [], earned: 0, startedAt: Date.now() };
+      PO.log(e.done ? 'tasks_start' : 'expedition_resume', e.done ? {} : { step: e.n + 1 });
+      if (!e.done) startExpStep();
     },
     leave: () => {
-      if (quest && quest.phase !== 'done') PO.log('tasks_abandon', { round: quest.round, phase: quest.phase, taskId: quest.task ? quest.task.id : null });
+      if (quest && !['done', 'expdone'].includes(quest.phase)) PO.log('tasks_abandon', { mode: quest.mode, round: quest.round, phase: quest.phase, taskId: quest.task ? quest.task.id : null });
     },
     html: () => {
       const p = S.active();
       const head = childHeader(p, true);
+      if (quest.phase === 'expdone') {
+        return `<div class="screen narrow">${head}<div class="panel center"><div class="big-emoji">🗺️</div>
+          <h2>Экспедиция сезона пройдена!</h2><p>Ты попробовал(а) все четыре двери: загадки, слова, рисование и природу.</p>
+          <p>Теперь открыты <b>свободные двери</b> - выбирай любые, сколько хочешь.</p>
+          <div class="row gap center"><button class="btn primary" data-free>Свободные двери</button><a class="btn ghost" href="#/">На главную</a></div></div></div>`;
+      }
       if (quest.phase === 'done') {
         return `<div class="screen narrow">${head}<div class="panel center"><div class="big-emoji">🏆</div>
-          <h2>Испытания пройдены!</h2><p>Ты открыл(а) ${quest.earned} ${quest.earned === 1 ? 'дверь' : 'дверей'}.</p>
+          <h2>Испытания пройдены!</h2><p>Ты открыл(а) ${quest.earned} ${quest.earned === 1 ? 'дверь' : quest.earned < 5 ? 'двери' : 'дверей'}.</p>
           <p class="plus">+${quest.earned * PO.SPARKS.task} ✨</p>
           <div class="row gap center"><button class="btn primary" data-again>Ещё раунд</button><a class="btn ghost" href="#/">На главную</a></div></div></div>`;
       }
-      const roundInfo = `<div class="progress"><i style="width:${(quest.round / ROUNDS) * 100}%"></i></div>
-        <p class="muted center small">Испытание ${Math.min(quest.round + 1, ROUNDS)} из ${ROUNDS}</p>`;
+      let roundInfo;
+      if (quest.mode === 'exp') {
+        const e = expState();
+        roundInfo = `<div class="progress exp"><i style="width:${(e.n / e.total) * 100}%"></i></div>
+          <p class="muted center small">🗺️ Экспедиция сезона: задание ${Math.min(e.n + 1, e.total)} из ${e.total}</p>`;
+      } else {
+        roundInfo = `<div class="progress"><i style="width:${(quest.round / ROUNDS) * 100}%"></i></div>
+          <p class="muted center small">Свободные двери: ${Math.min(quest.round + 1, ROUNDS)} из ${ROUNDS}</p>`;
+      }
       if (quest.phase === 'doors') {
         return `<div class="screen narrow">${head}${roundInfo}
           <h2 class="center">Какую дверь откроешь?</h2>
@@ -428,6 +477,7 @@
       }
       const t = quest.task;
       const T = PO.TASK_TYPES[t.type];
+      const later = quest.mode === 'exp' ? `<p class="center"><a class="link" href="#/">Продолжу потом</a></p>` : '';
       if (quest.phase === 'task') {
         let body = '';
         if (t.options) {
@@ -438,14 +488,23 @@
           body = `<div class="row center"><button class="btn primary big" data-open>Готово!</button></div>`;
         }
         return `<div class="screen ${t.draw ? '' : 'narrow'}">${head}${roundInfo}
-          <div class="panel task" style="--c:${T.color}"><span class="chip" style="background:${T.color}">${T.emoji} ${T.name}</span>
+          <div class="panel task" style="--c:${T.color}"><span class="chip" style="background:${T.color}">${T.emoji} ${quest.mode === 'exp' ? T.door : T.name}</span>
           <h2>${esc(t.q)}</h2></div>${body}
-          <p class="center"><button class="link unclear" data-unclear>🤔 Непонятное задание</button></p></div>`;
+          <p class="center"><button class="link unclear" data-unclear>🤔 Непонятное задание</button></p>${later}</div>`;
       }
       if (quest.phase === 'paper') {
         return `<div class="screen narrow">${head}${roundInfo}<div class="panel center"><div class="big-emoji">✏️</div>
           <h2>${esc(t.q)}</h2><p>Рисуй на бумаге, сколько хочешь. Когда закончишь - нажми «Готово».</p>
           <button class="btn primary big" data-open>Готово!</button></div></div>`;
+      }
+      if (quest.phase === 'like') {
+        return `<div class="screen narrow">${head}${roundInfo}<div class="panel center">
+          <h2>Как тебе это задание?</h2>${t.options ? '<p class="muted small">Ответ покажем сразу после этого</p>' : ''}
+          <div class="likes">
+            <button class="like" data-l="2"><span>😍</span>Супер</button>
+            <button class="like" data-l="1"><span>🙂</span>Нормально</button>
+            <button class="like" data-l="0"><span>😐</span>Так себе</button>
+          </div></div></div>`;
       }
       if (quest.phase === 'feedback') {
         const ok = quest.correct;
@@ -455,31 +514,18 @@
           ${t.why ? `<p>${esc(t.why)}</p>` : ''}
           <button class="btn primary" data-next>Дальше →</button></div></div>`;
       }
-      if (quest.phase === 'like') {
-        return `<div class="screen narrow">${head}${roundInfo}<div class="panel center">
-          <h2>Как тебе это задание?</h2>
-          <div class="likes">
-            <button class="like" data-l="2"><span>😍</span>Супер</button>
-            <button class="like" data-l="1"><span>🙂</span>Нормально</button>
-            <button class="like" data-l="0"><span>😐</span>Так себе</button>
-          </div></div></div>`;
-      }
       return '';
     },
     mount: () => {
       const again = $('[data-again]');
       if (again) again.onclick = () => { views.tasks.enter(); render(); };
+      const free = $('[data-free]');
+      if (free) free.onclick = () => { quest = { mode: 'free', round: 0, phase: 'doors', offered: newDoors(), used: [], earned: 0, startedAt: Date.now() }; PO.log('tasks_start'); render(); };
       const stop = $('[data-stop]');
       if (stop) stop.onclick = () => { PO.log('tasks_stop', { round: quest.round }); quest.phase = 'done'; render(); };
       if (quest.phase === 'doors') quest.doorsAt = Date.now();
       $$('.door').forEach((b) => b.onclick = () => {
-        quest.type = b.dataset.type;
-        quest.task = pickTask(quest.type);
-        quest.used.push(quest.task.id);
-        quest.correct = null; quest.drawingId = null; quest.choice = null;
-        quest.order = quest.task.options ? shuffle(quest.task.options.map((_, i) => i)) : null;
-        quest.phase = 'task';
-        quest.taskAt = Date.now();
+        startTask(b.dataset.type);
         PO.log('door', { door: quest.type, offered: quest.offered, taskId: quest.task.id, ms: Date.now() - quest.doorsAt });
         render();
       });
@@ -494,7 +540,7 @@
         quest.correct = quest.choice === quest.task.a;
         quest.taskMs = Date.now() - quest.taskAt;
         PO.log('task_answer', { taskId: quest.task.id, choice: quest.choice, correct: quest.correct, ms: quest.taskMs });
-        quest.phase = 'feedback';
+        quest.phase = 'like';
         render();
       });
       const open = $('[data-open]');
@@ -514,19 +560,30 @@
         render();
       });
       const next = $('[data-next]');
-      if (next) next.onclick = () => { quest.phase = 'like'; render(); };
+      if (next) next.onclick = () => { advance(); render(); };
       $$('.like').forEach((b) => b.onclick = () => {
+        const free = quest.mode === 'free';
         S.addTask({
-          type: quest.type, taskId: quest.task.id, offered: quest.offered, chosenFromDoors: true,
+          type: quest.type, taskId: quest.task.id, mode: free ? 'free' : 'expedition', offered: free ? quest.offered : null, chosenFromDoors: free,
           liked: +b.dataset.l, correct: quest.correct, choice: quest.choice, ms: quest.taskMs, drawingId: quest.drawingId,
         });
-        PO.log('task_like', { taskId: quest.task.id, liked: +b.dataset.l });
+        PO.log('task_like', { taskId: quest.task.id, liked: +b.dataset.l, mode: quest.mode });
         quest.earned++;
-        quest.round++;
-        quest.task = null;
-        if (quest.round >= ROUNDS) { quest.phase = 'done'; PO.log('tasks_done', { ms: Date.now() - quest.startedAt }); celebrate(); }
-        else { quest.phase = 'doors'; quest.offered = newDoors(); }
+        if (quest.task.options) { quest.phase = 'feedback'; render(); return; }
+        advance();
         render();
+      });
+    },
+  };
+
+  // ---------- Свой рисунок (без задания) ----------
+  views.draw = {
+    html: () => `<div class="screen">${childHeader(S.active(), true)}<h1>Рисую что хочу</h1><div id="canvas-box"></div>
+      <p class="center"><a class="link" href="#/gallery">← К рисункам</a></p></div>`,
+    mount: () => {
+      mountCanvas($('#canvas-box'), (dataUrl) => {
+        if (dataUrl) { S.addDrawing(dataUrl, 'Свой рисунок'); PO.log('free_draw'); PO.toast('Рисунок сохранён'); }
+        go('#/gallery');
       });
     },
   };
@@ -658,9 +715,9 @@
     html: () => {
       const p = S.active();
       const k = S.kid();
-      return `<div class="screen">${childHeader(p, true)}<h1>Мои рисунки</h1>
+      return `<div class="screen">${childHeader(p, true)}<div class="row between wrap"><h1>Мои рисунки</h1><a class="btn primary small" href="#/draw">🖌️ Нарисовать что хочу</a></div>
         ${k.drawings.length ? `<div class="gallery">${[...k.drawings].reverse().map((d) => `<figure class="panel"><img src="${d.dataUrl}" alt=""><figcaption>${esc(d.prompt)}<br><span class="muted small">${fmtDate(d.at)}</span></figcaption></figure>`).join('')}</div>`
-          : `<div class="panel center"><p>Здесь будут рисунки из испытаний за «Дверью художника» 🎨</p></div>`}</div>`;
+          : `<div class="panel center"><p>Пока рисунков нет. Нарисуй что хочешь - или они появятся в экспедиции сезона за «Дверью художника» 🎨</p></div>`}</div>`;
     },
   };
 
@@ -721,7 +778,7 @@
     const missing = [];
     if (!w.parentSurvey) missing.push('ваша анкета');
     if (Object.keys(w.ratings || {}).length < 3) missing.push('оценки «нравится × получается»');
-    if (k.tasks.filter((t) => t.waveId === w.id).length < 6) missing.push('испытания (6 и больше)');
+    if (k.tasks.filter((t) => t.waveId === w.id && t.mode === 'expedition').length < S.expedition().plan.length) missing.push('экспедиция сезона');
     const trust = [
       measured <= 1 ? 'Это первый замер: снимок настроения, а не вывод.' : `Замеров: ${measured}. Метки по дорогам учитывают все сезоны.`,
       q && !q.ok ? 'Анкета пройдена неровно (см. предупреждение выше) - к цифрам относитесь осторожно.' : '',
@@ -738,7 +795,9 @@
         view = Math.abs(d) < 0.15 ? ' Вы видите так же.' : d > 0 ? ' Вам кажется, что интерес сильнее, чем отвечает ребёнок.' : ' Ребёнок отвечает с большим интересом, чем видите вы.';
       }
       const sig = SC.signal(k.waves, k.tasks, r.id);
-      return `<div class="sum-road" style="--c:${r.color}"><b>${r.emoji} ${r.name}</b> - ${state}.${view} <span class="sig sig-${sig.level}">${sig.label}</span>
+      const ts = SC.taskStats(k.tasks.filter((t) => t.waveId === w.id), r.task, k.drawings.filter((d) => d.at >= w.startedAt));
+      const inTasks = ts.done ? `<p class="small muted"><b>В испытаниях:</b> ${[ts.liked != null ? `нравилось ${pct(ts.liked)}` : '', ts.offered ? `в свободных дверях выбирал(а) ${ts.chosen} из ${ts.offered} раз` : '', ts.answered ? `верно ${ts.correct} из ${ts.answered}` : '', ts.ownDrawings ? `рисунков по своему желанию: ${ts.ownDrawings}` : ''].filter(Boolean).join(', ')}.</p>` : '';
+      return `<div class="sum-road" style="--c:${r.color}"><b>${r.emoji} ${r.name}</b> - ${state}.${view} <span class="sig sig-${sig.level}">${sig.label}</span>${inTasks}
         <p class="small"><b>Попробовать до следующего сезона:</b> ${tip[pulls(s) ? 'deepen' : 'explore'].slice(0, 2).join('; ')}.</p>
         <p class="small muted"><b>Наблюдать:</b> ${tip.watch}.</p></div>`;
     }).join('');
@@ -767,7 +826,7 @@
       const months = S.monthsSince(w.startedAt);
       const todo = [
         [!!w.childSurvey, 'Анкета ребёнка', '#/survey', 'в детском режиме'],
-        [waveTasks.length >= 6, `Испытания (${waveTasks.length} из 6+)`, '#/tasks', 'в детском режиме'],
+        [waveTasks.filter((t) => t.mode === 'expedition').length >= S.expedition().plan.length, `Экспедиция сезона (${waveTasks.filter((t) => t.mode === 'expedition').length} из ${S.expedition().plan.length})`, '#/tasks', 'в детском режиме, можно частями'],
         [!!w.dream, '«Кем я хочу быть»', '#/dream', 'в детском режиме'],
         [!!w.parentSurvey, 'Ваша анкета о ребёнке', '#/parent/survey', ''],
         [Object.keys(w.ratings || {}).length >= 3, 'Оценки «нравится × получается» и факты', '#/parent/ratings', ''],
@@ -809,7 +868,7 @@
         ${trendChart(k)}
         <section class="panel"><h3>Мечты по сезонам</h3>${dreams.length ? dreams.map((x) => `<p><b>${esc(x.dream.job)}</b> <span class="muted small">- ${esc(x.label)}${x.dream.sources && x.dream.sources.length ? ' · откуда знает: ' + esc(x.dream.sources.join(', ')) : ''}${x.dream.knowSomeone === false ? ' · лично таких людей не знает' : ''}</span></p>`).join('') : '<p class="muted">Пока нет.</p>'}</section>
         <section class="panel soft"><h3>Как читать</h3>
-          <p class="small">Каждая дорога складывается из трёх источников: <b>интерес</b> (анкета ребёнка 70% + выбор и оценка испытаний 30%), <b>что видите вы</b> (ваша анкета + оценка «нравится»), <b>получается</b> (ваша оценка с опорой на факты). Метка «Намечается» - два сезона подряд все три источника выше 60%, «Устойчиво» - три и больше. Интерес ещё должен быть выше среднего ребёнка по всей анкете: если ребёнку «нравится всё», ни одна дорога не выделяется. Сервис показывает картину, решаете вы. Ребёнку цифры не показываются.</p></section>
+          <p class="small">Каждая дорога складывается из трёх источников: <b>интерес</b> (анкета ребёнка 70% + выбор и оценка испытаний 30%), <b>что видите вы</b> (ваша анкета + оценка «нравится»), <b>получается</b> (ваша оценка с опорой на факты). Метка «Намечается» - два сезона подряд все три источника выше 60%, «Устойчиво» - три и больше. Интерес ещё должен быть выше среднего ребёнка по всей анкете: если ребёнку «нравится всё», ни одна дорога не выделяется. Испытания показывают интерес (что нравится в экспедиции и что выбирает в свободных дверях); верные ответы в коротких заданиях - только для информации: по 2-3 задачам о способностях судить нельзя. «Получается» - это ваша оценка по реальным результатам: оценки, кружки, олимпиады, рисунки. Сервис показывает картину, решаете вы. Ребёнку цифры не показываются.</p></section>
         ${months < 5.5 ? `<p class="center small"><button class="link" data-newwave>Начать новый сезон досрочно</button></p>` : ''}
       </div>`;
     },
@@ -1208,7 +1267,7 @@
     } else if (!hasKids) {
       view = views.onboarding;
     } else {
-      const map = { '': views.home, profiles: views.profiles, survey: views.survey, tasks: views.tasks, album: views.album, card: views.card, dream: views.dream, bracelets: views.bracelets, gallery: views.gallery };
+      const map = { '': views.home, profiles: views.profiles, survey: views.survey, tasks: views.tasks, album: views.album, card: views.card, dream: views.dream, bracelets: views.bracelets, gallery: views.gallery, draw: views.draw };
       view = map[parts[0] || ''] || views.home;
       arg = parts[1];
     }

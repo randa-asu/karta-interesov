@@ -192,5 +192,15 @@ PO.score = (function () {
     return { top, flat: !top.length, untried };
   }
 
-  return { kidInsight, THRESHOLD, MARGIN, sphereRaw, sphereNorm, norm, sources, waveSummary, signal, trend, divergence, recommend, taskPref, roadFromSurvey, personalMean, surveyQuality };
+  function taskStats(tasks, type, drawings) {
+    const mine = tasks.filter((t) => t.type === type);
+    const liked = avg(mine.filter((t) => typeof t.liked === 'number').map((t) => t.liked / 2));
+    const answered = mine.filter((t) => typeof t.correct === 'boolean');
+    const offered = tasks.filter((t) => (t.offered || []).includes(type)).length;
+    const chosen = mine.filter((t) => t.chosenFromDoors).length;
+    const ownDrawings = type === 'art' ? (drawings || []).filter((d) => d.prompt === 'Свой рисунок').length : 0;
+    return { done: mine.length + ownDrawings, liked, answered: answered.length, correct: answered.filter((t) => t.correct).length, offered, chosen, ownDrawings };
+  }
+
+  return { taskStats, kidInsight, THRESHOLD, MARGIN, sphereRaw, sphereNorm, norm, sources, waveSummary, signal, trend, divergence, recommend, taskPref, roadFromSurvey, personalMean, surveyQuality };
 })();
