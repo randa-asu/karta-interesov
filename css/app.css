@@ -300,3 +300,23 @@ th { color: var(--muted); font-weight: 600; }
 .btn-gender span { display: inline-block; }
 .chips.center { justify-content: center; margin-top: 8px; }
 .btn-gender span { background: #fff; border: 2px solid var(--line); }
+
+/* Итоги и сводка */
+.kid-result { text-align: left; margin: 16px 0; }
+.kid-result h3 { margin: 14px 0 8px; }
+.summary .lead { margin: 4px 0 8px; }
+.sum-road { border-left: 4px solid var(--c); padding: 6px 0 6px 12px; margin: 12px 0; }
+.sum-road p { margin: 4px 0; }
+.sum-road .sig { margin-left: 6px; }
+.table-wrap { overflow-x: auto; }
+.sum-table { border-collapse: collapse; width: 100%; font-size: .9rem; }
+.sum-table th, .sum-table td { border-bottom: 1px solid var(--line); padding: 6px 8px; text-align: left; white-space: nowrap; }
+.bracelets .panel small { display: block; margin-top: 4px; }
+@media print {
+  .p-head, .no-print, .toast, .kid-foot { display: none !important; }
+  body, body.parent-mode { background: #fff !important; }
+  .panel { box-shadow: none !important; border: 1px solid #ddd; break-inside: avoid; }
+  .screen { max-width: none; padding: 0; }
+}
+.sum-table th { white-space: normal; vertical-align: bottom; }
+@media (max-width: 560px) { .sum-table { font-size: .8rem; } .sum-table th, .sum-table td { padding: 5px 4px; } .sum-table td:first-child { white-space: normal; } }

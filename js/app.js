@@ -276,6 +276,23 @@
     $$('[data-gender]').forEach((b) => b.onclick = () => { S.updateProfile(S.active().id, { gender: b.dataset.gender }); PO.log('gender_set', { gender: b.dataset.gender }); render(); });
   };
 
+  // Что ребёнок видит после анкеты: без цифр и без школ - что сейчас нравится и какие профессии с этим связаны.
+  function kidResult(answers) {
+    const ins = SC.kidInsight(answers);
+    const ph = (id) => sphere(id).kid;
+    const main = ins.flat
+      ? 'Тебе нравится очень многое - это здорово! Пробуй разное, а через полгода посмотрим снова.'
+      : ins.top.length === 1
+        ? `Сейчас тебе больше всего нравится ${ph(ins.top[0])}.`
+        : `Сейчас тебе больше всего нравится ${ph(ins.top[0])}, а ещё - ${ph(ins.top[1])}.`;
+    const untried = ins.untried ? `<p class="small">А про «${sphere(ins.untried).name}» ты часто отвечал(а) «не знаю». Может, попробовать что-то новое оттуда?</p>` : '';
+    const rec = SC.recommend(S.kid());
+    return `<div class="kid-result"><p class="lead">${main}</p>${untried}
+      <h3>Профессии, где это пригождается</h3>
+      <div class="cards-grid">${rec.map((r) => cardTile(r.card, S.kid(), r.why === 'mystery' ? '✨ загадочная' : '')).join('')}</div>
+      <p class="muted small">Открой карточку - там задания: поговорить со взрослым и попробовать самому.</p></div>`;
+  }
+
   // ---------- Анкета ребёнка ----------
   let survey = null;
   views.survey = {
@@ -299,6 +316,7 @@
         return `<div class="screen narrow">${childHeader(p, true)}
           <div class="panel center"><h2>Анкета этого сезона уже пройдена 🎉</h2>
           ${braceletSVG(SC.sphereNorm(w.childSurvey.answers))}
+          ${kidResult(w.childSurvey.answers)}
           <p>Новая анкета будет в следующем сезоне - примерно через полгода. Тогда сравним браслеты!</p>
           <a class="btn primary" href="#/bracelets">Мои браслеты</a></div></div>`;
       }
@@ -307,9 +325,11 @@
         return `<div class="screen narrow">${childHeader(p, true)}
           <div class="panel center"><h2>Ура! Новый браслет сезона</h2>
           ${braceletSVG(norms, 280)}
-          <p>Бусины покрупнее - то, что тебе сейчас нравится больше всего. Через полгода соберём новый браслет и посмотрим, что изменилось.</p>
+          <p class="muted small">Бусины покрупнее - то, что тебе сейчас нравится больше всего.</p>
           <p class="plus">+${PO.SPARKS.survey} ✨</p>
-          <div class="row gap center"><a class="btn primary" href="#/album">Посмотреть профессии</a><a class="btn ghost" href="#/">На главную</a></div></div></div>`;
+          ${kidResult(w.childSurvey.answers)}
+          <p>Через полгода соберём новый браслет и посмотрим, что изменилось.</p>
+          <div class="row gap center"><a class="btn primary" href="#/album">Весь альбом профессий</a><a class="btn ghost" href="#/">На главную</a></div></div></div>`;
       }
       const q = PO.QUESTIONS[survey.i];
       const cur = survey.answers[q.n];
@@ -627,7 +647,7 @@
       const list = k.waves.filter((w) => w.childSurvey);
       return `<div class="screen">${childHeader(p, true)}<h1>Мои браслеты</h1>
         <p class="muted">Каждые полгода - новый браслет. Бусины покрупнее - то, что нравилось больше всего в тот сезон.</p>
-        ${list.length ? `<div class="bracelets">${list.map((w) => `<div class="panel center">${braceletSVG(SC.sphereNorm(w.childSurvey.answers), 200)}<b>${esc(w.label)}</b></div>`).join('')}</div>`
+        ${list.length ? `<div class="bracelets">${list.map((w) => `<div class="panel center">${braceletSVG(SC.sphereNorm(w.childSurvey.answers), 200)}<b>${esc(w.label)}</b>${(() => { const t = SC.kidInsight(w.childSurvey.answers).top; return t.length ? `<small class="muted">больше всего: ${t.map((id) => sphere(id).emoji + ' ' + sphere(id).short).join(', ')}</small>` : '<small class="muted">нравилось многое</small>'; })()}</div>`).join('')}</div>`
           : `<div class="panel center"><p>Пока пусто. Пройди <a href="#/survey">анкету-путешествие</a> - и появится первый браслет!</p></div>`}
         <div class="legends center">${PO.SPHERES.map((s) => `<span class="legend"><i style="background:${s.color}"></i>${s.emoji} ${s.name}</span>`).join('')}</div>
       </div>`;
@@ -658,7 +678,7 @@
   }
 
   function parentNav(active) {
-    const items = [['', 'Обзор'], ['survey', 'Анкета'], ['ratings', 'Оценки и факты'], ['diary', 'Дневник'], ['history', 'История'], ['settings', 'Настройки']];
+    const items = [['', 'Обзор'], ['summary', 'Сводка'], ['survey', 'Анкета'], ['ratings', 'Оценки и факты'], ['diary', 'Дневник'], ['history', 'История'], ['settings', 'Настройки']];
     const p = S.active();
     return `<header class="p-head">
       <div class="row between"><b>🔒 Родителям${p ? ` · ${esc(p.avatar)} ${esc(p.name)}` : ''}</b>${syncBadge()}
@@ -686,6 +706,51 @@
       };
     },
   };
+
+  const MONTHS_IN = ['январе', 'феврале', 'марте', 'апреле', 'мае', 'июне', 'июле', 'августе', 'сентябре', 'октябре', 'ноябре', 'декабре'];
+  const pulls = (s) => s.childSurvey != null && s.standsOut && s.interest >= SC.THRESHOLD;
+
+  function seasonSummary(k, w, sum) {
+    if (!w.childSurvey) return `<section class="panel summary"><h3>📝 Итог сезона</h3><p class="muted">Появится, когда ребёнок пройдёт анкету.</p></section>`;
+    const measured = k.waves.filter((x) => x.childSurvey || x.parentSurvey).length;
+    const q = SC.surveyQuality(w.childSurvey);
+    const standout = PO.ROADS.filter((r) => pulls(sum.roads[r.id])).sort((a, b) => sum.roads[b.id].interest - sum.roads[a.id].interest);
+    const headline = standout.length
+      ? `В этом сезоне выделяется: ${standout.map((r) => `<b>${r.emoji} ${r.name}</b> (интерес ${pct(sum.roads[r.id].interest)})`).join(', ')}.`
+      : 'В этом сезоне ни одна дорога не выделяется: интересы ровные. Для 9 лет это нормально - продолжайте давать пробовать разное.';
+    const missing = [];
+    if (!w.parentSurvey) missing.push('ваша анкета');
+    if (Object.keys(w.ratings || {}).length < 3) missing.push('оценки «нравится × получается»');
+    if (k.tasks.filter((t) => t.waveId === w.id).length < 6) missing.push('испытания (6 и больше)');
+    const trust = [
+      measured <= 1 ? 'Это первый замер: снимок настроения, а не вывод.' : `Замеров: ${measured}. Метки по дорогам учитывают все сезоны.`,
+      q && !q.ok ? 'Анкета пройдена неровно (см. предупреждение выше) - к цифрам относитесь осторожно.' : '',
+      missing.length ? `Не хватает: ${missing.join(', ')}. Без них видна только сторона ребёнка.` : 'Все источники на месте.',
+    ].filter(Boolean).join(' ');
+    const roads = PO.ROADS.filter((r) => !r.spare || pulls(sum.roads[r.id]));
+    const rows = roads.map((r) => {
+      const s = sum.roads[r.id];
+      const tip = PO.ROAD_TIPS[r.id];
+      const state = pulls(s) ? 'тянет' : s.interest == null ? 'нет данных' : s.interest >= 0.4 ? 'ровно, без особого интереса' : 'пока не тянет';
+      let view = '';
+      if (s.observation != null && s.interest != null) {
+        const d = s.observation - s.interest;
+        view = Math.abs(d) < 0.15 ? ' Вы видите так же.' : d > 0 ? ' Вам кажется, что интерес сильнее, чем отвечает ребёнок.' : ' Ребёнок отвечает с большим интересом, чем видите вы.';
+      }
+      const sig = SC.signal(k.waves, k.tasks, r.id);
+      return `<div class="sum-road" style="--c:${r.color}"><b>${r.emoji} ${r.name}</b> - ${state}.${view} <span class="sig sig-${sig.level}">${sig.label}</span>
+        <p class="small"><b>Попробовать до следующего сезона:</b> ${tip[pulls(s) ? 'deepen' : 'explore'].slice(0, 2).join('; ')}.</p>
+        <p class="small muted"><b>Наблюдать:</b> ${tip.watch}.</p></div>`;
+    }).join('');
+    const div = SC.divergence(w);
+    const next = new Date(w.startedAt); next.setMonth(next.getMonth() + 6);
+    return `<section class="panel summary"><h3>📝 Итог сезона</h3>
+      <p class="lead">${headline}</p>
+      <p class="small muted">${trust}</p>
+      ${rows}
+      ${div.length ? `<p class="small">Есть ${div.length} ${div.length === 1 ? 'тема' : div.length < 5 ? 'темы' : 'тем'} для разговора с ребёнком - см. ниже.</p>` : ''}
+      <p class="small">Следующий замер - примерно в ${MONTHS_IN[next.getMonth()]} ${next.getFullYear()}. <a href="#/parent/summary">Сводка для выбора школы →</a></p></section>`;
+  }
 
   function bar(label, v, color, note) {
     return `<div class="bar"><span>${label}</span><div class="track"><i style="width:${v == null ? 0 : Math.round(v * 100)}%;background:${color}"></i><em class="thr" style="left:${SC.THRESHOLD * 100}%"></em></div><b>${pct(v)}</b>${note ? `<small class="muted">${note}</small>` : ''}</div>`;
@@ -720,6 +785,7 @@
           return q.ok ? `<section class="panel soft"><h3>Анкета ребёнка: всё в порядке</h3>${info}</section>`
             : `<div class="banner warn"><b>Анкету ребёнка стоит перепроверить</b><ul>${q.flags.map((f) => `<li>${esc(f)}</li>`).join('')}</ul>${info}<p class="small">Можно поговорить по непонятным вопросам и дать пройти анкету ещё раз.</p><button class="btn ghost small" data-resurvey>Пройти анкету заново</button></div>`;
         })()}
+        ${seasonSummary(k, w, sum)}
         <section class="panel"><h3>Что сделать в этом сезоне</h3><ul class="todo">${todo.map(([ok, t, href, note]) => `<li class="${ok ? 'ok' : ''}"><span>${ok ? '✅' : '⬜'}</span><a href="${href}">${t}</a>${note && !ok ? ` <small class="muted">${note}</small>` : ''}</li>`).join('')}</ul></section>
         <div class="roads">${PO.ROADS.map((r) => {
           const s = sum.roads[r.id];
@@ -953,6 +1019,69 @@
     });
   }
 
+  // Класс сейчас: класс при создании профиля + сколько 1 сентября прошло с тех пор.
+  function gradeNow(p) {
+    if (!p.grade) return null;
+    const created = new Date(p.createdAt || Date.now());
+    const today = new Date();
+    let g = p.grade;
+    for (let y = created.getFullYear(); y <= today.getFullYear(); y++) {
+      const sep = new Date(y, 8, 1);
+      if (sep > created && sep <= today) g++;
+    }
+    return g;
+  }
+
+  views.summary = {
+    html: () => {
+      const p = S.active();
+      if (!p) return `${parentNav('summary')}<div class="screen narrow"><p>Сначала добавьте ребёнка.</p></div>`;
+      const k = S.kid();
+      const waves = k.waves.filter((w) => w.childSurvey || w.parentSurvey);
+      const g = gradeNow(p);
+      const today = new Date();
+      let horizon = '';
+      if (g && g < 7) {
+        const schoolStart = today.getMonth() >= 8 ? today.getFullYear() : today.getFullYear() - 1;
+        const decision = new Date(schoolStart + (6 - g) + 1, 2, 1);
+        const months = Math.max(0, Math.round((decision - today) / (1000 * 60 * 60 * 24 * 30.4)));
+        horizon = `Сейчас ${g} класс. Решение о школе - примерно весной 6 класса (${decision.toLocaleDateString('ru-RU', { month: 'long', year: 'numeric' }).replace(' г.', '')}): осталось около ${months} мес., это ещё ${Math.floor(months / 6)} замеров. Сроки приёма уточните в самих школах.`;
+      }
+      const sigs = PO.ROADS.map((r) => ({ r, sig: SC.signal(k.waves, k.tasks, r.id), tr: SC.trend(waves, k.tasks, r.id) }));
+      const order = { strong: 0, emerging: 1, first: 2, weak: 3, early: 4, none: 5 };
+      sigs.sort((a, b) => order[a.sig.level] - order[b.sig.level] || (a.r.spare ? 1 : 0) - (b.r.spare ? 1 : 0));
+      const focus = sigs.filter((x) => ['strong', 'emerging', 'first'].includes(x.sig.level) && !x.r.spare);
+      const dreams = k.waves.filter((x) => x.dream);
+      const cell = (w, r) => { const s = SC.sources(w, k.tasks, r); return s.combined == null ? '-' : `${pct(s.combined)}${s.convergent ? ' ✓' : ''}`; };
+      return `${parentNav('summary')}<div class="screen summary-page">
+        <div class="row between wrap"><h1>Сводка для выбора школы</h1><button class="btn ghost small no-print" id="print">Распечатать / PDF</button></div>
+        <p class="muted">${esc(p.avatar)} ${esc(p.name)} · ${today.toLocaleDateString('ru-RU', { day: 'numeric', month: 'long', year: 'numeric' })}</p>
+        ${horizon ? `<p>${horizon}</p>` : ''}
+        ${waves.length < 3 ? `<div class="banner warn">Пока ${waves.length} ${waves.length === 1 ? 'сезон' : 'сезона'} данных - сводка предварительная. Надёжная картина появляется после трёх сезонов.</div>` : ''}
+        <section class="panel"><h3>Дороги по сезонам</h3>
+          ${waves.length ? `<div class="table-wrap"><table class="sum-table"><tr><th>Дорога</th>${waves.map((w) => `<th>${esc(w.label)}</th>`).join('')}<th>Сейчас</th></tr>
+          ${sigs.map(({ r, sig }) => `<tr><td>${r.emoji} ${r.name}${r.spare ? ' <small class="muted">запасная</small>' : ''}</td>${waves.map((w) => `<td>${cell(w, r)}</td>`).join('')}<td><span class="sig sig-${sig.level}">${sig.label}</span></td></tr>`).join('')}</table></div>
+          <p class="muted small">Процент - среднее трёх источников (интерес ребёнка, что видите вы, что получается). ✓ - в этом сезоне все три выше 60% и интерес выделяется на фоне остальных ответов.</p>` : '<p class="muted">Появится после первой анкеты.</p>'}
+        </section>
+        <section class="panel"><h3>Что это значит</h3>
+          ${sigs.filter((x) => !x.r.spare || ['strong', 'emerging', 'first'].includes(x.sig.level)).map(({ r, sig }) => `<div class="sum-road" style="--c:${r.color}"><b>${r.emoji} ${r.name}</b> <span class="muted small">${r.hint}</span><p class="small">${PO.SIGNAL_MEANING[sig.level]}</p></div>`).join('')}
+        </section>
+        <section class="panel"><h3>Мечты</h3>${dreams.length ? dreams.map((x) => `<p><b>${esc(x.dream.job)}</b> <span class="muted small">- ${esc(x.label)}</span></p>`).join('') : '<p class="muted">Пока нет.</p>'}
+          <p class="small">Голос ребёнка важнее цифр: спросите, в какую школу хочется и почему, и запишите ответ в дневник.</p></section>
+        <section class="panel"><h3>Вопросы на день открытых дверей</h3>
+          <ul>${PO.SCHOOL_QUESTIONS.common.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>
+          ${(focus.length ? focus : sigs.filter((x) => !x.r.spare)).map(({ r }) => PO.SCHOOL_QUESTIONS[r.id] ? `<p><b>${r.emoji} ${r.name}</b></p><ul>${PO.SCHOOL_QUESTIONS[r.id].map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : '').join('')}
+        </section>
+        <p class="muted small">Сервис показывает картину, решает семья. Сводка не диагноз и не тест способностей.</p>
+      </div>`;
+    },
+    mount: () => {
+      mountParentNav();
+      const pr = $('#print');
+      if (pr) pr.onclick = () => window.print();
+    },
+  };
+
   views.settings = {
     html: () => {
       const st = S.state;
@@ -1072,7 +1201,7 @@
       if (parts[1] === 'settings' && !hasKids) view = views.settings;
       else if (!unlocked()) view = views.gate;
       else {
-        const map = { '': views.parent, survey: views.parentSurvey, ratings: views.ratings, diary: views.diary, history: views.history, wave: views.wave, settings: views.settings };
+        const map = { '': views.parent, summary: views.summary, survey: views.parentSurvey, ratings: views.ratings, diary: views.diary, history: views.history, wave: views.wave, settings: views.settings };
         view = map[parts[1] || ''] || views.parent;
         arg = parts[2];
       }

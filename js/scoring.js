@@ -179,5 +179,18 @@ PO.score = (function () {
     return out;
   }
 
-  return { THRESHOLD, MARGIN, sphereRaw, sphereNorm, norm, sources, waveSummary, signal, trend, divergence, recommend, taskPref, roadFromSurvey, personalMean, surveyQuality };
+  // Для ребёнка: что сейчас нравится больше всего (выше личного среднего), что ещё мало пробовал(а).
+  function kidInsight(answers) {
+    const sn = sphereNorm(answers);
+    const mean = avg(Object.values(sn));
+    const top = PO.SPHERES.map((s) => s.id)
+      .filter((id) => sn[id] >= 0.5 && sn[id] - mean >= MARGIN)
+      .sort((a, b) => sn[b] - sn[a]).slice(0, 2);
+    const zeros = {};
+    PO.QUESTIONS.forEach((q) => { if (answers[q.n] === 0) zeros[q.sphere] = (zeros[q.sphere] || 0) + 1; });
+    const untried = Object.keys(zeros).filter((id) => zeros[id] >= 3 && !top.includes(id)).sort((a, b) => zeros[b] - zeros[a])[0] || null;
+    return { top, flat: !top.length, untried };
+  }
+
+  return { kidInsight, THRESHOLD, MARGIN, sphereRaw, sphereNorm, norm, sources, waveSummary, signal, trend, divergence, recommend, taskPref, roadFromSurvey, personalMean, surveyQuality };
 })();
