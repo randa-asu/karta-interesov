@@ -1,4 +1,6 @@
 // Журнал событий и автосохранение в закрытый GitHub-репозиторий.
+// Журнал ведётся ТОЛЬКО когда родитель подключил облако (иначе он никому не нужен), без адресов страниц
+// и данных устройства. Рисунки уходят в облако только с отдельной галочкой.
 // Журнал нужен для разбора качества сервиса: сколько ребёнок думал над вопросом, где путался, где бросил.
 // Синхронизация включается только если родитель ввёл ключ доступа в Настройках. Ключ хранится в этом браузере
 // (отдельно от данных, в резервную копию не попадает) и в коде сервиса не лежит.
@@ -14,7 +16,8 @@ window.PO = window.PO || {};
   try { log = JSON.parse(localStorage.getItem(LOG_KEY) || '[]'); } catch (e) { log = []; }
 
   PO.log = function (type, data) {
-    const e = Object.assign({ t: new Date().toISOString(), route: location.hash || '#/' }, data || {}, { type });
+    if (!enabled()) return;
+    const e = Object.assign({ t: new Date().toISOString() }, data || {}, { type });
     const st = PO.store && PO.store.state;
     if (st && st.activeProfileId) e.p = st.activeProfileId;
     log.push(e);
@@ -104,7 +107,7 @@ window.PO = window.PO || {};
     const s = JSON.parse(JSON.stringify(PO.store.state));
     delete s.pin;
     Object.values(s.kids || {}).forEach((k) => (k.drawings || []).forEach((d) => {
-      d.file = `drawings/${d.id}.jpg`;
+      if (cfg.sendDrawings) d.file = `drawings/${d.id}.jpg`;
       delete d.dataUrl;
     }));
     return s;
@@ -115,7 +118,7 @@ window.PO = window.PO || {};
   let running = false;
   let again = false;
   const listeners = [];
-  const status = () => ({ enabled: enabled(), running, lastOk: cfg.lastOk || null, lastError: cfg.lastError || null, device: cfg.device || '', repo: cfg.repo || '' });
+  const status = () => ({ enabled: enabled(), sendDrawings: !!cfg.sendDrawings, running, lastOk: cfg.lastOk || null, lastError: cfg.lastError || null, device: cfg.device || '', repo: cfg.repo || '' });
   const notify = () => listeners.forEach((f) => { try { f(status()); } catch (e) { /* пусто */ } });
 
   function schedule(delay = 4000) {
@@ -138,7 +141,7 @@ window.PO = window.PO || {};
       // 1. Новые рисунки
       for (const k of Object.values(PO.store.state.kids || {})) {
         for (const d of k.drawings || []) {
-          if (cfg.drawingsSent[d.id] || !d.dataUrl) continue;
+          if (!cfg.sendDrawings || cfg.drawingsSent[d.id] || !d.dataUrl) continue;
           await put(`${dir()}/drawings/${d.id}.jpg`, d.dataUrl.split(',')[1], `Рисунок ${cfg.device}, ${stamp}`);
           cfg.drawingsSent[d.id] = 1; saveCfg();
         }
@@ -178,8 +181,8 @@ window.PO = window.PO || {};
     return info;
   }
 
-  async function configure({ repo, token, device }) {
-    const c = { repo: repo.trim().replace(/^https:\/\/github\.com\//, '').replace(/\/$/, ''), token: (token || cfg.token || '').trim(), device: device.trim().toLowerCase() };
+  async function configure({ repo, token, device, sendDrawings }) {
+    const c = { repo: repo.trim().replace(/^https:\/\/github\.com\//, '').replace(/\/$/, ''), token: (token || cfg.token || '').trim(), device: device.trim().toLowerCase(), sendDrawings: !!sendDrawings };
     if (!/^[\w.-]+\/[\w.-]+$/.test(c.repo)) throw new Error('Репозиторий пишется так: имя-аккаунта/имя-репозитория');
     if (!/^[a-z0-9-]{1,30}$/.test(c.device)) throw new Error('Имя устройства: латиница, цифры и дефис, например tablet');
     if (!c.token) throw new Error('Вставьте ключ доступа');
@@ -239,8 +242,5 @@ window.PO = window.PO || {};
   };
 
   window.addEventListener('online', () => schedule(500));
-  document.addEventListener('visibilitychange', () => {
-    PO.log(document.hidden ? 'app_hidden' : 'app_visible');
-    if (document.hidden) flush();
-  });
+  document.addEventListener('visibilitychange', () => { if (document.hidden) flush(); });
 })();

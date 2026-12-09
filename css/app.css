@@ -320,3 +320,27 @@ th { color: var(--muted); font-weight: 600; }
 }
 .sum-table th { white-space: normal; vertical-align: bottom; }
 @media (max-width: 560px) { .sum-table { font-size: .8rem; } .sum-table th, .sum-table td { padding: 5px 4px; } .sum-table td:first-child { white-space: normal; } }
+
+/* Версия 2: подсказки, привалы, слова вместо процентов */
+.hint { background: var(--soft); border-radius: 12px; padding: 10px 14px; margin: 12px 0 8px; font-size: .95rem; }
+.hint-box[hidden] { display: none; }
+.thumb { max-width: 220px; width: 100%; border-radius: 12px; border: 1px solid var(--line); margin: 4px auto 8px; display: block; }
+.kid-foot a.grown { font-size: .8rem; opacity: .7; }
+.bar { grid-template-columns: 130px 1fr 118px; }
+.bar b.lv { font-size: .8rem; font-weight: 600; }
+.lv-high { color: #3f7d4f; } .lv-mid { color: #8a6d1f; } .lv-low, .lv-none { color: var(--muted); }
+@media (max-width: 560px) { .bar { grid-template-columns: 96px 1fr 92px; } .bar b.lv { font-size: .72rem; } }
+.family-only { font-size: .8rem; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 0 0 4px; }
+.pcard .p-line { display: block; font-size: .72rem; line-height: 1.25; margin-top: 2px; }
+.chips.jump { margin: 12px 0; }
+.topics li { margin: 8px 0; }
+label.check { flex-direction: row !important; align-items: center; gap: 8px; }
+.panel.blind { border: 2px solid var(--accent); }
+
+/* Полоски: подпись и слово сверху, полоска во всю ширину - чтобы не сжималась в узких карточках */
+.bar { grid-template-columns: 1fr auto; grid-template-areas: "label val" "track track" "note note"; row-gap: 4px; }
+.bar > span { grid-area: label; }
+.bar .track { grid-area: track; }
+.bar > b { grid-area: val; }
+.bar > small { grid-area: note; margin-top: 0; }
+@media (max-width: 560px) { .bar { grid-template-columns: 1fr auto; } }

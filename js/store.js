@@ -133,12 +133,44 @@ PO.store = (function () {
   }
 
   // ---------- Записи ----------
+  // Анкета ребёнка - одна на сезон. Анкеты родителей - у каждого своя (parentSurveys[кто]);
+  // parentSurvey хранит последнюю, чтобы старые проверки «есть ли анкета родителя» работали.
   function saveSurvey(who, answers, meta) {
     const w = currentWave();
-    w[who === 'child' ? 'childSurvey' : 'parentSurvey'] = Object.assign({ answers, completedAt: now() }, meta ? { meta } : {});
-    if (who === 'child') delete w.childDraft;
+    const rec = Object.assign({ answers, completedAt: now(), qv: PO.SURVEY_VERSION }, meta ? { meta } : {});
+    if (who === 'child') { w.childSurvey = rec; delete w.childDraft; }
+    else {
+      const by = (meta && meta.who) || 'parent';
+      w.parentSurveys = w.parentSurveys || {};
+      w.parentSurveys[by] = rec;
+      w.parentSurvey = rec;
+    }
     save();
   }
+
+  // Переспросить непонятные вопросы: родитель отмечает, ребёнок отвечает только на них.
+  function requestRecheck(list) { const w = currentWave(); if (w.childSurvey) { w.childSurvey.recheck = list; save(); } }
+  function finishRecheck(answers) {
+    const w = currentWave();
+    const cs = w.childSurvey;
+    if (!cs) return;
+    Object.assign(cs.answers, answers);
+    cs.meta = cs.meta || {};
+    cs.meta.rechecked = [...new Set([...(cs.meta.rechecked || []), ...(cs.recheck || [])])];
+    delete cs.recheck;
+    save();
+  }
+
+  // Текущее задание экспедиции: после перерыва ребёнок видит то же задание, а не новое.
+  function expCurrent(step, taskId) {
+    const e = expedition();
+    if (taskId !== undefined) { e.current = { step, taskId }; save(); }
+    return e.current && e.current.step === step ? e.current.taskId : null;
+  }
+
+  // Звание, которое ребёнок уже видел, - чтобы один раз поздравить с новым.
+  function rankSeen(min) { const k = kid(); if (min !== undefined) { k.rankSeen = min; save(); } return k.rankSeen; }
+  function setPinAsked() { state.pinAsked = true; save(); }
 
   // План экспедиции сезона: 2 блока по 4 типа, в каждом блоке случайный порядок.
   function expedition() {
@@ -253,7 +285,7 @@ PO.store = (function () {
     uid, now, save,
     addProfile, updateProfile, removeProfile, setActive, active, kid,
     newWave, currentWave, wave, removeWave, monthsSince, seasonLabel,
-    saveSurvey, saveDraft, resetChildSurvey, expedition, saveRatings, saveFacts, saveDream, addTask, addDrawing, removeDrawing,
+    saveSurvey, saveDraft, resetChildSurvey, expedition, requestRecheck, finishRecheck, expCurrent, rankSeen, setPinAsked, saveRatings, saveFacts, saveDream, addTask, addDrawing, removeDrawing,
     openCard, doneQuest, addDiary, removeDiary,
     sparks, rank, setPin, checkPin, hasPin,
     exportJSON, importJSON, resetAll,
